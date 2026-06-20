@@ -1,5 +1,5 @@
-import type { Agent, EmitFn, JDSignals, ResumeSection } from "./types";
-import { streamChat } from "../ollama";
+import type { Agent, EmitFn, JDSignals, ResumeSection, ModelConfig } from "./types";
+import { streamChatUnified } from "../llm-client";
 import { stripCodeFences, validateSection } from "../latex-utils";
 
 export interface SectionRewriterInput {
@@ -44,14 +44,16 @@ export class SectionRewriterAgent
   async run(
     input: SectionRewriterInput,
     emit: EmitFn,
-    model: string
+    config?: ModelConfig
   ): Promise<ResumeSection> {
+    if (!config) throw new Error("SectionRewriterAgent requires a ModelConfig");
+
     const { section } = input;
 
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       let raw = "";
-      await streamChat(
-        model,
+      await streamChatUnified(
+        config,
         [
           { role: "system", content: buildSystemPrompt() },
           { role: "user", content: buildUserPrompt(input) },
@@ -76,7 +78,6 @@ export class SectionRewriterAgent
       });
     }
 
-    // All retries exhausted — keep original to avoid broken LaTeX
     return section;
   }
 }

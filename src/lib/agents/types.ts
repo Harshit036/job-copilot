@@ -1,3 +1,5 @@
+import type { ModelConfig } from "../llm-client";
+
 // ── Shared domain types ────────────────────────────────────────────────────
 
 export interface JDSignals {
@@ -22,6 +24,11 @@ export interface ParsedResume {
   epilogue: string;
 }
 
+export interface KeywordCoverage {
+  matched: string[];
+  missing: string[];
+}
+
 // ── SSE pipeline events ────────────────────────────────────────────────────
 
 export type PipelineEvent =
@@ -30,7 +37,7 @@ export type PipelineEvent =
   | { type: "agent_token"; agentId: string; token: string }
   | { type: "agent_complete"; agentId: string; summary: string }
   | { type: "loop_step"; current: number; total: number; label: string }
-  | { type: "pipeline_complete"; latex: string }
+  | { type: "pipeline_complete"; latex: string; keywordCoverage?: KeywordCoverage }
   | { type: "error"; message: string };
 
 export type EmitFn = (event: PipelineEvent) => void;
@@ -41,5 +48,7 @@ export interface Agent<TInput, TOutput> {
   readonly id: string;
   readonly name: string;
   readonly description: string;
-  run(input: TInput, emit: EmitFn, model?: string): Promise<TOutput>;
+  run(input: TInput, emit: EmitFn, config?: ModelConfig): Promise<TOutput>;
 }
+
+export type { ModelConfig };

@@ -1,4 +1,4 @@
-import type { Agent, EmitFn, ParsedResume } from "./types";
+import type { Agent, EmitFn, ParsedResume, ModelConfig } from "./types";
 import { parseLatex } from "../latex-utils";
 
 export interface ResumeParserInput {
@@ -11,7 +11,7 @@ export class ResumeParserAgent implements Agent<ResumeParserInput, ParsedResume>
   readonly name = "Resume Parser";
   readonly description = "Splitting LaTeX into preamble, header, and named sections";
 
-  async run(input: ResumeParserInput, emit: EmitFn, _model?: string): Promise<ParsedResume> {
+  async run(input: ResumeParserInput, emit: EmitFn, _config?: ModelConfig): Promise<ParsedResume> {
     const parsed = parseLatex(input.latexResume);
 
     const sectionNames = parsed.sections.map((s) => `"${s.name}"`).join(", ");

@@ -1,5 +1,5 @@
-import type { Agent, EmitFn, JDSignals } from "./types";
-import { streamChat } from "../ollama";
+import type { Agent, EmitFn, JDSignals, ModelConfig } from "./types";
+import { streamChatUnified } from "../llm-client";
 
 export interface JDAnalyzerInput {
   jobDescription: string;
@@ -25,11 +25,13 @@ export class JDAnalyzerAgent implements Agent<JDAnalyzerInput, JDSignals> {
   async run(
     input: JDAnalyzerInput,
     emit: EmitFn,
-    model: string
+    config?: ModelConfig
   ): Promise<JDSignals> {
+    if (!config) throw new Error("JDAnalyzerAgent requires a ModelConfig");
+
     let raw = "";
-    await streamChat(
-      model,
+    await streamChatUnified(
+      config,
       [
         { role: "system", content: SYSTEM },
         { role: "user", content: `JOB DESCRIPTION:\n${input.jobDescription}` },
@@ -40,7 +42,6 @@ export class JDAnalyzerAgent implements Agent<JDAnalyzerInput, JDSignals> {
       }
     );
 
-    // Extract JSON from the response (model may add prose despite instructions)
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error("JD Analyzer returned no JSON");
 

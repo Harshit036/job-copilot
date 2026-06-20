@@ -1,17 +1,19 @@
 import { runPipeline } from "@/lib/orchestrator";
+import { runSinglePrompt } from "@/lib/strategies/single-prompt";
 import type { PipelineEvent } from "@/lib/agents/types";
+import type { ModelConfig } from "@/lib/llm-client";
 
 export async function POST(req: Request) {
   const body = await req.json();
-  const { jobDescription, latexResume, model } = body as {
+  const { jobDescription, latexResume, modelConfig } = body as {
     jobDescription: string;
     latexResume: string;
-    model: string;
+    modelConfig: ModelConfig;
   };
 
-  if (!jobDescription || !latexResume || !model) {
+  if (!jobDescription || !latexResume || !modelConfig) {
     return Response.json(
-      { error: "jobDescription, latexResume, and model are required" },
+      { error: "jobDescription, latexResume, and modelConfig are required" },
       { status: 400 }
     );
   }
@@ -31,7 +33,11 @@ export async function POST(req: Request) {
       };
 
       try {
-        await runPipeline({ jobDescription, latexResume, model }, emit);
+        if (modelConfig.provider === "ollama") {
+          await runPipeline({ jobDescription, latexResume, modelConfig }, emit);
+        } else {
+          await runSinglePrompt({ jobDescription, latexResume }, modelConfig, emit);
+        }
       } catch (err) {
         emit({ type: "error", message: String(err) });
       } finally {

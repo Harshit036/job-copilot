@@ -1,43 +1,53 @@
 "use client";
 
-import { useState, useRef } from "react";
-import type { PipelineEvent } from "@/lib/agents/types";
+import { useState, useRef, useEffect } from "react";
+import type { PipelineEvent, KeywordCoverage } from "@/lib/agents/types";
+import type { ModelConfig } from "@/lib/llm-client";
 import { ChainOfThought } from "./components/ChainOfThought";
 import { ResumeOutput } from "./components/ResumeOutput";
+import { ModelSelector } from "./components/ModelSelector";
+import { LatexEditor } from "./components/LatexEditor";
 
-const MODELS = [
-  "llama3",
-  "llama3.1",
-  "llama3.2",
-  "mistral",
-  "mistral-nemo",
-  "gemma3",
-  "gemma2",
-  "phi4",
-  "qwen2.5",
-  "deepseek-r1",
-];
+const DEFAULT_CONFIG: ModelConfig = {
+  provider: "ollama",
+  model: "llama3",
+  baseUrl: "http://localhost:11434",
+};
 
 type Status = "idle" | "running" | "done" | "error";
 
 export default function Home() {
   const [jobDescription, setJobDescription] = useState("");
   const [latexResume, setLatexResume] = useState("");
-  const [model, setModel] = useState("llama3");
-  const [customModel, setCustomModel] = useState("");
+  const [modelConfig, setModelConfig] = useState<ModelConfig>(() => {
+    if (typeof window === "undefined") return DEFAULT_CONFIG;
+    try {
+      const saved = localStorage.getItem("job-assist-model-config");
+      return saved ? JSON.parse(saved) : DEFAULT_CONFIG;
+    } catch {
+      return DEFAULT_CONFIG;
+    }
+  });
 
   const [status, setStatus] = useState<Status>("idle");
   const [events, setEvents] = useState<PipelineEvent[]>([]);
   const [finalLatex, setFinalLatex] = useState("");
+  const [keywordCoverage, setKeywordCoverage] = useState<KeywordCoverage | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
-  const activeModel = customModel.trim() || model;
+
+  // Persist model config (excluding API keys for security)
+  useEffect(() => {
+    const toSave: ModelConfig = { ...modelConfig, apiKey: undefined };
+    localStorage.setItem("job-assist-model-config", JSON.stringify(toSave));
+  }, [modelConfig]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setEvents([]);
     setFinalLatex("");
+    setKeywordCoverage(null);
     setErrorMsg("");
     setStatus("running");
 
@@ -47,11 +57,7 @@ export default function Home() {
       const res = await fetch("/api/tailor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jobDescription,
-          latexResume,
-          model: activeModel,
-        }),
+        body: JSON.stringify({ jobDescription, latexResume, modelConfig }),
         signal: abortRef.current.signal,
       });
 
@@ -69,7 +75,6 @@ export default function Home() {
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
 
-        // SSE: split on double-newline
         const parts = buffer.split("\n\n");
         buffer = parts.pop() ?? "";
 
@@ -81,6 +86,7 @@ export default function Home() {
             setEvents((prev) => [...prev, event]);
             if (event.type === "pipeline_complete") {
               setFinalLatex(event.latex);
+              setKeywordCoverage(event.keywordCoverage ?? null);
               setStatus("done");
             }
             if (event.type === "error") {
@@ -91,11 +97,11 @@ export default function Home() {
         }
       }
     } catch (err: unknown) {
-      if (err instanceof Error && err.name !== "AbortError") {
+      if (err instanceof Error && err.name === "AbortError") {
+        setStatus("idle");
+      } else if (err instanceof Error) {
         setErrorMsg(err.message);
         setStatus("error");
-      } else if (err instanceof Error && err.name === "AbortError") {
-        setStatus("idle");
       }
     } finally {
       if (status === "running") setStatus("done");
@@ -110,39 +116,20 @@ export default function Home() {
   return (
     <div className="flex flex-col h-screen overflow-hidden">
       {/* ── Header ───────────────────────────────────────────────────── */}
-      <header className="flex-shrink-0 border-b border-gray-800 px-6 py-3 flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">
+      <header className="flex-shrink-0 border-b border-gray-800 px-4 py-2.5 flex items-center justify-between gap-4 min-h-0">
+        <div className="flex-shrink-0">
+          <h1 className="text-base font-semibold tracking-tight leading-tight">
             Job Assist{" "}
-            <span className="text-gray-500 font-normal text-base">— Resume Tailor</span>
+            <span className="text-gray-500 font-normal text-sm">— Resume Tailor</span>
           </h1>
-          <p className="text-xs text-gray-500">
-            4-agent pipeline · LaTeX-safe · local Ollama
+          <p className="text-xs text-gray-600 leading-tight">
+            {modelConfig.provider === "ollama"
+              ? "4-agent pipeline · LaTeX-safe · local Ollama"
+              : "single-prompt · LaTeX-safe · " + modelConfig.model}
           </p>
         </div>
 
-        {/* Model selector */}
-        <div className="flex items-center gap-3">
-          <select
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            className="bg-gray-900 border border-gray-700 rounded-md px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            {MODELS.map((m) => (
-              <option key={m} value={m}>{m}</option>
-            ))}
-          </select>
-          <input
-            type="text"
-            placeholder="Custom model…"
-            value={customModel}
-            onChange={(e) => setCustomModel(e.target.value)}
-            className="bg-gray-900 border border-gray-700 rounded-md px-2 py-1.5 text-sm w-36 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          <span className="text-xs text-gray-600">
-            <span className="text-gray-400 font-mono">{activeModel}</span>
-          </span>
-        </div>
+        <ModelSelector value={modelConfig} onChange={setModelConfig} />
       </header>
 
       {/* ── Body: 3-column layout ────────────────────────────────────── */}
@@ -153,7 +140,8 @@ export default function Home() {
           onSubmit={handleSubmit}
           className="flex flex-col gap-3 w-80 flex-shrink-0 p-4 overflow-auto"
         >
-          <div className="flex flex-col gap-1.5 flex-1">
+          {/* Job Description */}
+          <div className="flex flex-col gap-1.5" style={{ flex: "0 0 auto", minHeight: 160 }}>
             <label className="text-xs font-medium text-gray-400 uppercase tracking-wider">
               Job Description
             </label>
@@ -162,24 +150,27 @@ export default function Home() {
               onChange={(e) => setJobDescription(e.target.value)}
               placeholder="Paste the full job description here…"
               required
-              className="flex-1 min-h-48 bg-gray-900 border border-gray-700 rounded-lg p-3 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-600"
+              className="bg-gray-900 border border-gray-700 rounded-lg p-3 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-600"
+              style={{ height: 180 }}
             />
           </div>
 
-          <div className="flex flex-col gap-1.5 flex-1">
+          {/* LaTeX Resume — Monaco Editor */}
+          <div className="flex flex-col gap-1.5 flex-1 min-h-0">
             <label className="text-xs font-medium text-gray-400 uppercase tracking-wider">
               LaTeX Resume (.tex)
             </label>
-            <textarea
-              value={latexResume}
-              onChange={(e) => setLatexResume(e.target.value)}
-              placeholder={"\\documentclass{article}\n% Paste your .tex file here…"}
-              required
-              className="flex-1 min-h-48 bg-gray-900 border border-gray-700 rounded-lg p-3 text-sm font-mono resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder-gray-600"
-            />
+            <div className="flex-1 min-h-0" style={{ minHeight: 200 }}>
+              <LatexEditor
+                value={latexResume}
+                onChange={setLatexResume}
+                height="100%"
+                className="min-h-[200px]"
+              />
+            </div>
           </div>
 
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-shrink-0">
             <button
               type="submit"
               disabled={status === "running"}
@@ -199,11 +190,13 @@ export default function Home() {
           </div>
 
           {errorMsg && (
-            <div className="rounded-lg bg-red-950 border border-red-800 p-3 text-xs text-red-300">
-              {errorMsg.includes("ECONNREFUSED") || errorMsg.includes("fetch") ? (
+            <div className="rounded-lg bg-red-950 border border-red-800 p-3 text-xs text-red-300 flex-shrink-0">
+              {errorMsg.includes("ECONNREFUSED") || errorMsg.includes("fetch failed") ? (
                 <>
                   <p className="font-semibold">Cannot reach Ollama</p>
-                  <p className="mt-1 text-red-400">Run: <code className="font-mono">ollama serve</code></p>
+                  <p className="mt-1 text-red-400">
+                    Run: <code className="font-mono">ollama serve</code>
+                  </p>
                 </>
               ) : (
                 errorMsg
@@ -223,10 +216,60 @@ export default function Home() {
         </div>
 
         {/* Right panel — Resume Output */}
-        <div className="flex flex-col flex-1 min-w-0 p-4 min-h-0">
-          <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3 flex-shrink-0">
+        <div className="flex flex-col flex-1 min-w-0 p-4 min-h-0 gap-3">
+          <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wider flex-shrink-0">
             Resume Output
           </h2>
+
+          {/* Keyword coverage badge */}
+          {keywordCoverage && (
+            <div className="flex-shrink-0 bg-gray-900 border border-gray-800 rounded-lg p-3 text-xs">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="font-medium text-gray-300">Keyword Coverage</span>
+                <span className="text-gray-500">
+                  {keywordCoverage.matched.length}/
+                  {keywordCoverage.matched.length + keywordCoverage.missing.length}
+                </span>
+                <span
+                  className={`ml-auto font-semibold ${
+                    keywordCoverage.missing.length === 0
+                      ? "text-green-400"
+                      : keywordCoverage.matched.length >
+                        keywordCoverage.missing.length
+                      ? "text-yellow-400"
+                      : "text-red-400"
+                  }`}
+                >
+                  {Math.round(
+                    (keywordCoverage.matched.length /
+                      (keywordCoverage.matched.length +
+                        keywordCoverage.missing.length)) *
+                      100
+                  )}
+                  %
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {keywordCoverage.matched.map((kw) => (
+                  <span
+                    key={kw}
+                    className="px-1.5 py-0.5 bg-green-950 text-green-400 border border-green-900 rounded text-[10px]"
+                  >
+                    {kw}
+                  </span>
+                ))}
+                {keywordCoverage.missing.map((kw) => (
+                  <span
+                    key={kw}
+                    className="px-1.5 py-0.5 bg-red-950 text-red-400 border border-red-900 rounded text-[10px]"
+                  >
+                    {kw}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex-1 min-h-0">
             {finalLatex ? (
               <ResumeOutput latex={finalLatex} />

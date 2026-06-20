@@ -1,4 +1,5 @@
-import type { EmitFn, ParsedResume, ResumeSection } from "./agents/types";
+import type { EmitFn, ParsedResume, ResumeSection, JDSignals, KeywordCoverage } from "./agents/types";
+import type { ModelConfig } from "./llm-client";
 import { JDAnalyzerAgent } from "./agents/jd-analyzer";
 import { ResumeParserAgent } from "./agents/resume-parser";
 import { SectionRewriterAgent } from "./agents/section-rewriter";
@@ -12,14 +13,34 @@ const assembler = new AssemblerAgent();
 export interface PipelineInput {
   jobDescription: string;
   latexResume: string;
-  model: string;
+  modelConfig: ModelConfig;
+}
+
+function computeKeywordCoverage(
+  latex: string,
+  jdSignals: JDSignals
+): KeywordCoverage {
+  const allKeywords = [...new Set([...jdSignals.keywords, ...jdSignals.requiredSkills])];
+  const lowerLatex = latex.toLowerCase();
+  const matched: string[] = [];
+  const missing: string[] = [];
+
+  for (const kw of allKeywords) {
+    if (lowerLatex.includes(kw.toLowerCase())) {
+      matched.push(kw);
+    } else {
+      missing.push(kw);
+    }
+  }
+
+  return { matched, missing };
 }
 
 export async function runPipeline(
   input: PipelineInput,
   emit: EmitFn
 ): Promise<void> {
-  const { jobDescription, latexResume, model } = input;
+  const { jobDescription, latexResume, modelConfig } = input;
 
   emit({ type: "pipeline_start", totalSteps: 4 });
 
@@ -30,7 +51,7 @@ export async function runPipeline(
     agentName: jdAnalyzer.name,
     description: jdAnalyzer.description,
   });
-  const jdSignals = await jdAnalyzer.run({ jobDescription }, emit, model);
+  const jdSignals = await jdAnalyzer.run({ jobDescription }, emit, modelConfig);
   emit({
     type: "agent_complete",
     agentId: jdAnalyzer.id,
@@ -44,7 +65,7 @@ export async function runPipeline(
     agentName: resumeParser.name,
     description: resumeParser.description,
   });
-  const parsed = await resumeParser.run({ latexResume }, emit, model);
+  const parsed = await resumeParser.run({ latexResume }, emit, modelConfig);
   emit({
     type: "agent_complete",
     agentId: resumeParser.id,
@@ -80,7 +101,7 @@ export async function runPipeline(
     const rewritten = await sectionRewriter.run(
       { section, jdSignals },
       emit,
-      model
+      modelConfig
     );
     rewrittenSections.push(rewritten);
 
@@ -102,12 +123,13 @@ export async function runPipeline(
     ...parsed,
     sections: rewrittenSections,
   };
-  const finalLatex = await assembler.run(finalParsed, emit, model);
+  const finalLatex = await assembler.run(finalParsed, emit, modelConfig);
   emit({
     type: "agent_complete",
     agentId: assembler.id,
     summary: "LaTeX assembled successfully",
   });
 
-  emit({ type: "pipeline_complete", latex: finalLatex });
+  const keywordCoverage = computeKeywordCoverage(finalLatex, jdSignals);
+  emit({ type: "pipeline_complete", latex: finalLatex, keywordCoverage });
 }

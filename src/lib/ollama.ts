@@ -1,5 +1,3 @@
-const OLLAMA_BASE = process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
-
 export interface OllamaMessage {
   role: "system" | "user" | "assistant";
   content: string;
@@ -8,9 +6,11 @@ export interface OllamaMessage {
 export async function streamChat(
   model: string,
   messages: OllamaMessage[],
-  onToken: (token: string) => void
+  onToken: (token: string) => void,
+  baseUrl?: string
 ): Promise<string> {
-  const res = await fetch(`${OLLAMA_BASE}/api/chat`, {
+  const base = baseUrl ?? process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
+  const res = await fetch(`${base}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model, stream: true, messages }),
@@ -54,7 +54,8 @@ export async function streamChat(
 
 export async function chatOnce(
   model: string,
-  messages: OllamaMessage[]
+  messages: OllamaMessage[],
+  baseUrl?: string
 ): Promise<string> {
-  return streamChat(model, messages, () => {});
+  return streamChat(model, messages, () => {}, baseUrl);
 }
